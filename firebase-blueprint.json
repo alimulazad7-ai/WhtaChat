@@ -1,0 +1,67 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Telegram-style user profile information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Unique user id" },
+        "username": { "type": "string", "description": "Unique Telegram username" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "bio": { "type": "string", "description": "Optional user biography" },
+        "profilePhoto": { "type": "string", "description": "URL of user photo" },
+        "onlineStatus": { "type": "string", "enum": ["online", "offline"], "description": "Presence indicator" },
+        "lastSeen": { "type": "integer", "description": "Timestamp of last online activity" }
+      },
+      "required": ["uid", "username", "displayName"]
+    },
+    "Message": {
+      "title": "Chat Message",
+      "description": "A direct message or group channel message",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique message UUID" },
+        "senderId": { "type": "string", "description": "The UID of the message sender" },
+        "type": { "type": "string", "enum": ["text", "file"], "description": "Type of message payload" },
+        "content": { "type": "string", "description": "The text content or server proxy URL" },
+        "timestamp": { "type": "integer", "description": "Creation server timestamp" },
+        "status": { "type": "string", "enum": ["sending", "sent", "delivered", "seen"], "description": "Message status receipt" },
+        "fileName": { "type": "string", "description": "File name details for binary attachments" },
+        "fileSize": { "type": "integer", "description": "Size of file in bytes" },
+        "fileType": { "type": "string", "description": "File mime-type" },
+        "fileUrl": { "type": "string", "description": "Dynamic Node.js proxy file server download link" },
+        "replyTo": { "type": "string", "description": "Nullable message ID being replied to" },
+        "forwarded": { "type": "boolean", "description": "Forwarded indicator" }
+      },
+      "required": ["id", "senderId", "type", "content", "timestamp", "status"]
+    },
+    "GroupInfo": {
+      "title": "Group Info",
+      "description": "Custom structured channel / group information model",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "description": "Unique group ID" },
+        "name": { "type": "string", "description": "Group name" },
+        "description": { "type": "string", "description": "Group description / bio" },
+        "createdBy": { "type": "string", "description": "The UID of the creator" },
+        "createdAt": { "type": "integer", "description": "Creation timestamp" },
+        "groupPhoto": { "type": "string", "description": "Group avatar URL" }
+      },
+      "required": ["groupId", "name", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Globally shared and searchable user profiles"
+    },
+    "groups/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupInfo" },
+      "description": "Group channels created by users"
+    },
+    "chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "The messages in a private or group chat room"
+    }
+  }
+}

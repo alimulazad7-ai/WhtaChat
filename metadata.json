@@ -1,0 +1,9 @@
+{
+  "name": "CHATWHAT",
+  "description": "Real-time messaging & file-sharing PWA optimized for Android",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

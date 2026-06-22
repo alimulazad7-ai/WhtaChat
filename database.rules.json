@@ -1,0 +1,71 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      ".read": "auth != null",
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        "username": { ".validate": "newData.isString() && newData.val().length <= 30" },
+        "displayName": { ".validate": "newData.isString() && newData.val().length <= 50" },
+        "bio": { ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 160)" },
+        "profilePhoto": { ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 500)" },
+        "lastSeen": { ".validate": "newData.isNumber() && newData.val() <= now" },
+        "onlineStatus": { ".validate": "newData.val() == 'online' || newData.val() == 'offline'" }
+      }
+    },
+    "usernames": {
+      ".read": "auth != null",
+      "$username": {
+        ".write": "auth != null && (!data.exists() || data.val() === auth.uid)",
+        ".validate": "newData.val() === auth.uid && $username.length >= 3 && $username.length <= 30"
+      }
+    },
+    "messages": {
+      "$chatId": {
+        // ChatId is either a single group ID (prefixed with 'group_') or combined sorted individual user IDs (e.g. 'uid1_uid2')
+        ".read": "auth != null && ($chatId.contains(auth.uid) || root.child('group_members/' + $chatId + '/' + auth.uid).exists())",
+        "$messageId": {
+          ".write": "auth != null && ($chatId.contains(auth.uid) || root.child('group_members/' + $chatId + '/' + auth.uid).exists()) && (!data.exists() || newData.child('deleted').val() == true)",
+          ".validate": "newData.hasChildren(['senderId', 'type', 'content', 'timestamp']) && newData.child('senderId').val() === auth.uid"
+        }
+      }
+    },
+    "typing": {
+      "$chatId": {
+        ".read": "auth != null && ($chatId.contains(auth.uid) || root.child('group_members/' + $chatId + '/' + auth.uid).exists())",
+        "$userId": {
+          ".write": "auth != null && auth.uid === $userId",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "presence": {
+      "$userId": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $userId",
+        "state": { ".validate": "newData.val() == 'online' || newData.val() == 'offline'" },
+        "lastChanged": { ".validate": "newData.isNumber() && newData.val() <= now" }
+      }
+    },
+    "groups": {
+      ".read": "auth != null",
+      "$groupId": {
+        ".write": "auth != null && (!data.exists() || data.child('admins/' + auth.uid).val() === true)",
+        "members": {
+          "$memberId": {
+            ".write": "auth != null && (root.child('groups/' + $groupId + '/admins/' + auth.uid).val() === true || auth.uid === $memberId)"
+          }
+        }
+      }
+    },
+    "group_members": {
+      "$groupId": {
+        ".read": "auth != null && data.child(auth.uid).exists()",
+        "$userId": {
+          ".write": "auth != null && (root.child('groups/' + $groupId + '/admins/' + auth.uid).val() === true || auth.uid === $userId)"
+        }
+      }
+    }
+  }
+}
