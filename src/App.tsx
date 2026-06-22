@@ -91,6 +91,7 @@ export default function App() {
   const [isServerConnected, setIsServerConnected] = useState<boolean>(false);
   const [connectingServer, setConnectingServer] = useState<boolean>(false);
   const [serverError, setServerError] = useState<string>("");
+  const [serverDeferred, setServerDeferred] = useState<boolean>(() => localStorage.getItem("chatwhat_server_deferred") === "true");
 
   // Auth States
   const [user, setUser] = useState<any>(null);
@@ -422,7 +423,9 @@ export default function App() {
 
   const handleDisconnectServer = () => {
     setIsServerConnected(false);
+    setServerDeferred(false);
     localStorage.removeItem("chatwhat_server");
+    localStorage.removeItem("chatwhat_server_deferred");
     setServerUrl("");
   };
 
@@ -439,35 +442,43 @@ export default function App() {
     const cleanUsername = authUsername.trim().toLowerCase().replace("@", "");
 
     try {
-      // Check if username already exists in RTDB
-      const usernameSnap = await get(ref(rtdb, `usernames/${cleanUsername}`));
-      if (usernameSnap.exists()) {
-        setAuthError("Username already taken. Please choose another one.");
-        return;
-      }
-
+      // 1. Create authenticated user first (guarantees auth != null for subsequent writes/reads)
       const cred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
       const myId = cred.user.uid;
 
-      // Update Native firebase displayname
-      await updateProfile(cred.user, {
-        displayName: authDisplayName
-      });
+      try {
+        // 2. Double-check username reservation
+        const usernameSnap = await get(ref(rtdb, `usernames/${cleanUsername}`));
+        if (usernameSnap.exists() && usernameSnap.val() !== myId) {
+          await cred.user.delete();
+          setAuthError("Username already taken. Please choose another one.");
+          return;
+        }
 
-      // Register Username reservation & user Profile together
-      await set(ref(rtdb, `usernames/${cleanUsername}`), myId);
-      await set(ref(rtdb, `users/${myId}`), {
-        uid: myId,
-        username: cleanUsername,
-        displayName: authDisplayName,
-        bio: authBio || "Just joined ChatWhat!",
-        onlineStatus: "online",
-        lastSeen: Date.now(),
-        profilePhoto: ""
-      });
+        // 3. Update Native firebase displayname
+        await updateProfile(cred.user, {
+          displayName: authDisplayName
+        });
 
-      setAuthFeedback("Account Registered Successfully! Welcome.");
-      setCurrentView("chat_list");
+        // 4. Register Username reservation & user Profile together
+        await set(ref(rtdb, `usernames/${cleanUsername}`), myId);
+        await set(ref(rtdb, `users/${myId}`), {
+          uid: myId,
+          username: cleanUsername,
+          displayName: authDisplayName,
+          bio: authBio || "Just joined ChatWhat!",
+          onlineStatus: "online",
+          lastSeen: Date.now(),
+          profilePhoto: ""
+        });
+
+        setAuthFeedback("Account Registered Successfully! Welcome.");
+        setCurrentView("chat_list");
+      } catch (innerErr: any) {
+        // Safe rollback in case of validation/write failures
+        await cred.user.delete();
+        throw innerErr;
+      }
     } catch (err: any) {
       setAuthError(err.message || "Registration failed");
     }
@@ -603,6 +614,20 @@ export default function App() {
       status: "sending"
     });
 
+    if (!isServerConnected) {
+      await db.messages.delete(aiId);
+      await db.messages.put({
+        id: "gemini_err_" + Date.now(),
+        chatId: "gemini_companion",
+        senderId: "gemini_system",
+        type: "text",
+        content: "⚠️ Gemini Assistant requires a connected File Server URL. Please configure the File Server URL in Settings to activate the AI Companion!",
+        timestamp: Date.now(),
+        status: "seen"
+      });
+      return;
+    }
+
     try {
       // Gather conversation context from IndexedDB
       const history = await db.messages.where("chatId").equals("gemini_companion").sortBy("timestamp");
@@ -655,6 +680,10 @@ export default function App() {
   // MULTIME-MEDIA & RECORDING FLOWS
   // ----------------------------------------------------
   const handleAttachFileClick = () => {
+    if (!isServerConnected) {
+      alert("⚠️ File sharing requires a connected File Server URL. Please configure or verify your server connection in Settings.");
+      return;
+    }
     if (fileInputRef.current) {
       fileInputRef.current.click();
     }
@@ -709,6 +738,10 @@ export default function App() {
 
   // Native HTML5 Voice Recorder
   const startVoiceRecording = async () => {
+    if (!isServerConnected) {
+      alert("⚠️ Voice recordings require a connected File Server URL. Please configure or verify your server connection in Settings.");
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mediaRecorder = new MediaRecorder(stream);
@@ -1053,7 +1086,7 @@ export default function App() {
         <AnimatePresence mode="wait">
           
           {/* STEP 1 & 2: FILE SERVER TUNNEL SPECIFICATION */}
-          {!isServerConnected && (
+          {!isServerConnected && !serverDeferred && (
             <motion.div 
               id="server-connector"
               initial={{ opacity: 0, y: 15 }}
@@ -1091,9 +1124,20 @@ export default function App() {
                   <button 
                     disabled={connectingServer}
                     type="submit"
-                    className="w-full py-3 bg-[#00a884] hover:bg-[#008f70] text-white font-medium rounded-xl active:scale-95 transition cursor-pointer"
+                    className="w-full py-3 bg-[#00a884] hover:bg-[#008f70] text-white font-medium rounded-xl active:scale-95 transition cursor-pointer font-sans"
                   >
                     {connectingServer ? "Testing Tunnel..." : "Connect Server & Proceed"}
+                  </button>
+
+                  <button 
+                    type="button"
+                    onClick={() => {
+                      setServerDeferred(true);
+                      localStorage.setItem("chatwhat_server_deferred", "true");
+                    }}
+                    className="w-full mt-2 py-2.5 bg-transparent border border-gray-700 hover:border-gray-500 hover:text-white text-gray-400 font-medium rounded-xl transition cursor-pointer text-xs font-sans animate-fade-in"
+                  >
+                    Skip & Proceed with Live Messaging Only
                   </button>
                 </form>
 
@@ -1106,7 +1150,7 @@ export default function App() {
           )}
 
           {/* AUTHENTICATION LAYER */}
-          {isServerConnected && !user && !authLoading && (
+          {(isServerConnected || serverDeferred) && !user && !authLoading && (
             <motion.div 
               id="auth-gateway"
               initial={{ opacity: 0, scale: 0.98 }}
@@ -1238,7 +1282,7 @@ export default function App() {
           )}
 
           {/* APPLICATION HOMEPAGE (AUTHENTICATED SHELL WITH CHATS LISTS) */}
-          {user && isServerConnected && (
+          {user && (isServerConnected || serverDeferred) && (
             <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4 h-full">
 
               {/* LEFT COLUMN: NAVIGATION RAIL AND INTERACTIVE DIRECTORIES */}
@@ -1699,7 +1743,7 @@ export default function App() {
           )}
 
           {/* SHARED ATTACHMENTS MEDIA GALLERY DRAWER */}
-          {user && isServerConnected && currentView === "shared_media" && (
+          {user && (isServerConnected || serverDeferred) && currentView === "shared_media" && (
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1750,7 +1794,7 @@ export default function App() {
           )}
 
           {/* GLOBAL USERS DIRECTORY VIEW */}
-          {user && isServerConnected && currentView === "search_users" && (
+          {user && (isServerConnected || serverDeferred) && currentView === "search_users" && (
             <motion.div 
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
@@ -1819,7 +1863,7 @@ export default function App() {
           )}
 
           {/* APPLICATION SETTINGS VIEW */}
-          {user && isServerConnected && currentView === "settings" && (
+          {user && (isServerConnected || serverDeferred) && currentView === "settings" && (
             <motion.div 
               initial={{ scale: 0.98, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -1909,7 +1953,15 @@ export default function App() {
                     <button 
                       onClick={() => {
                         testServerConnection(serverUrl).then(res => {
-                          alert(res.success ? "File Server connection online!" : `Failed connection check: ${res.message}`);
+                          if (res.success) {
+                            setIsServerConnected(true);
+                            setServerDeferred(false);
+                            localStorage.setItem("chatwhat_server", formatServerUrl(serverUrl));
+                            localStorage.removeItem("chatwhat_server_deferred");
+                            alert("✅ File Server connection online and successfully bound!");
+                          } else {
+                            alert(`❌ Failed connection check: ${res.message}`);
+                          }
                         });
                       }}
                       className="flex-1 py-2 bg-[#2a3942] hover:bg-gray-800 text-gray-200 text-xs font-semibold rounded-lg transition"
@@ -1919,9 +1971,12 @@ export default function App() {
                     <button 
                       onClick={() => {
                         localStorage.removeItem("chatwhat_server");
+                        localStorage.removeItem("chatwhat_server_deferred");
                         setIsServerConnected(false);
+                        setServerDeferred(false);
+                        setServerUrl("");
                       }}
-                      className="flex-1 py-2 bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs font-semibold rounded-lg hover:bg-rose-500 hover:text-white transition"
+                      className="flex-1 py-2 bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs font-semibold rounded-lg hover:bg-rose-500 hover:text-white transition cursor-pointer"
                     >
                       Disconnect Server
                     </button>
@@ -1933,7 +1988,7 @@ export default function App() {
           )}
 
           {/* GROUP CREATION VIEW */}
-          {user && isServerConnected && currentView === "group_creation" && (
+          {user && (isServerConnected || serverDeferred) && currentView === "group_creation" && (
             <motion.div 
               initial={{ y: 15, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}

@@ -15,7 +15,7 @@
       }
     },
     "usernames": {
-      ".read": "auth != null",
+      ".read": true,
       "$username": {
         ".write": "auth != null && (!data.exists() || data.val() === auth.uid)",
         ".validate": "newData.val() === auth.uid && $username.length >= 3 && $username.length <= 30"
